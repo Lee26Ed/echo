@@ -25,6 +25,16 @@
         <button id="connect">Connect</button>
         <button id="start">Start Sending (client ping)</button>
         <button id="stop">Stop Sending</button>
+        <br /><br />
+        <input
+            type="text"
+            id="input"
+            placeholder="Type message here..."
+            style="width: 300px; padding: 0.5rem"
+        />
+        <button id="upper">Upper</button>
+        <button id="reverse">Reverse</button>
+        <button id="send-json">Send JSON</button>
         <pre id="log"></pre>
 
         <script>
@@ -39,6 +49,10 @@
             const connect_btn = document.querySelector("#connect")
             const start_btn = document.querySelector("#start")
             const stop_btn = document.querySelector("#stop")
+            const input = document.querySelector("#input")
+            const upper_btn = document.querySelector("#upper")
+            const reverse_btn = document.querySelector("#reverse")
+            const send_json_btn = document.querySelector("#send-json")
 
             // --- CONNECT ---------------------------------------------------
             connect_btn.addEventListener("click", () => {
@@ -90,6 +104,77 @@
                 }, 5000)
 
                 log("Started client-side ping loop (every 5s).")
+            })
+
+            // --- SEND UPPERCASE MESSAGE FROM INPUT ----------------------
+            upper_btn.addEventListener("click", () => {
+                if (!socket || socket.readyState !== WebSocket.OPEN) {
+                    log("Not connected yet.")
+                    return
+                }
+
+                const text = input.value.trim()
+                if (!text) {
+                    log("Input is empty.")
+                    return
+                }
+
+                const msg = "UPPER:" + text
+                socket.send(msg)
+                log("SEND (uppercase echo):", msg)
+                input.value = "" // Clear input after sending
+            })
+
+            // --- SEND REVERSE MESSAGE FROM INPUT ----------------------
+            reverse_btn.addEventListener("click", () => {
+                if (!socket || socket.readyState !== WebSocket.OPEN) {
+                    log("Not connected yet.")
+                    return
+                }
+
+                const text = input.value.trim()
+                if (!text) {
+                    log("Input is empty.")
+                    return
+                }
+
+                const msg = "REVERSE:" + text
+                socket.send(msg)
+                log("SEND (reverse echo):", msg)
+                input.value = "" // Clear input after sending
+            })
+
+            // --- SEND JSON MESSAGE ----------------------
+            send_json_btn.addEventListener("click", () => {
+                if (!socket || socket.readyState !== WebSocket.OPEN) {
+                    log("Not connected yet.")
+                    return
+                }
+                const addJson = JSON.stringify({ command: "add", a: 10, b: 5 })
+                const subJson = JSON.stringify({
+                    command: "subtract",
+                    a: 10,
+                    b: 5,
+                })
+                const mulJson = JSON.stringify({
+                    command: "multiply",
+                    a: 10,
+                    b: 5,
+                })
+                const divJson = JSON.stringify({
+                    command: "divide",
+                    a: 10,
+                    b: 5,
+                })
+                socket.send(addJson)
+                log("SEND (JSON command):", addJson)
+                socket.send(subJson)
+                log("SEND (JSON command):", subJson)
+                socket.send(mulJson)
+                log("SEND (JSON command):", mulJson)
+                socket.send(divJson)
+                log("SEND (JSON command):", divJson)
+                input.value = "" // Clear input after sending
             })
 
             // --- STOP CLIENT PINGS ------------------------------------------

@@ -1,12 +1,27 @@
 package ws
 
 import (
+	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
 )
+
+type CommandRequest struct {
+    Command string  `json:"command"`
+    A       float64 `json:"a"`
+    B       float64 `json:"b"`
+}
+type CommandResponse struct {
+    Result  float64 `json:"result"`
+    Command string  `json:"command"`
+    Error   string  `json:"error,omitempty"`
+}
 
 // Heartbeat and timeout settings
 const (
@@ -18,6 +33,8 @@ const (
 var allowedOrigins = []string{
 	"http://localhost:4000",
 }
+
+var messageCounter uint64 = 0
 
 func originAllowed(origin string) bool {
 	if origin == "" {
@@ -55,29 +72,26 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	// upgrade the HTTP connection to a WebSocket connection
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
-		log.Printf("WebSocket upgrade error: %v", err)
+		log.Printf("[ERROR] WebSocket upgrade failed from %s: %v", r.RemoteAddr, err)
 		return
 	}
 	defer conn.Close()
 
-	log.Printf("WebSocket connection established from %s", r.RemoteAddr)
-
 	// Limit message size
 	conn.SetReadLimit(1024 * 4)
 
-	// PING / PONG SETUP
-
+	// PING / PONG SETUP to detect dead connections
 	// Idle timeout window starts now: must receive a pong within pongWait
 	_ = conn.SetReadDeadline(time.Now().Add(pongWait))
 
 	// On each pong, extend the read deadline again
 	conn.SetPongHandler(func(appData string) error {
 		_ = conn.SetReadDeadline(time.Now().Add(pongWait))
-		log.Printf("pong from %s (data=%q)", r.RemoteAddr, appData)
+		log.Printf("[PONG] Received pong from %s (data=%q)", r.RemoteAddr, appData)
 		return nil
 	})
 
-	// Start a goroutine that sends pings every pingPeriod
+	// Start a goroutine that sends pings every pingPeriod (e.g., 27s)
 	done := make(chan struct{})
 	ticker := time.NewTicker(pingPeriod)
 	go func() {
@@ -88,17 +102,18 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				// Send a ping; if this fails, the read loop will notice soon
 				_ = conn.SetWriteDeadline(time.Now().Add(writeWait))
 				if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeWait)); err != nil {
-					log.Printf("ping write error: %v", err)
+					log.Printf("[ERROR] Ping write failed to %s: %v", r.RemoteAddr, err)
 					return
 				}
-				log.Printf("ping → %s", r.RemoteAddr)
+				log.Printf("[PING] Sent ping to %s", r.RemoteAddr)
 			case <-done:
 				return
 			}
 		}
 	}()
 
-	// Read/Echo loop
+
+	// ---------------------- Read loop ----------------------
 	for {
 		msgType, payload, err := conn.ReadMessage()
 		if err != nil {
@@ -106,7 +121,6 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			//  - a timeout (no pong in time), or
 			//  - a normal close, or
 			//  - some other read error
-			log.Printf("read error (timeout/close): %v", err)
 
 			// Try to send a graceful close so the client can see 1000 instead of 1006
 			_ = conn.SetWriteDeadline(time.Now().Add(writeWait))
@@ -115,18 +129,48 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				websocket.FormatCloseMessage(websocket.CloseNormalClosure, "idle timeout"),
 				time.Now().Add(writeWait),
 			)
-
 			break
 		}
 
 		// We successfully read a message; normal traffic also keeps the connection alive.
 		// Note: the pong handler also updates the read deadline on pongs.
 
+		log.Printf("[RECEIVED] Message from %s, type=%d, size=%d bytes", r.RemoteAddr, msgType, len(payload))
+
 		// Echo back text messages
 		if msgType == websocket.TextMessage {
 			_ = conn.SetWriteDeadline(time.Now().Add(writeWait))
+
+			// ------------ PART 3: Message Counting ----------------
+			atomic.AddUint64(&messageCounter, 1)
+
+			// ------------ PART 1: Uppercase Echo ----------------
+			if strings.HasPrefix(string(payload), "UPPER:") {
+				trimmedPayload := strings.TrimPrefix(string(payload), "UPPER:")
+				payload = []byte(strings.ToUpper(trimmedPayload))
+			}
+
+			// ------------ PART 2: Reverse Echo ----------------
+			if strings.HasPrefix(string(payload), "REVERSE:") {
+				trimmedPayload := strings.TrimPrefix(string(payload), "REVERSE:")
+				reversed := reverseString(trimmedPayload)
+				payload = []byte(reversed)
+			}
+
+			// ------------ PART 4: Command Processing ----------------
+			if len(payload) > 0 && payload[0] == '{' {
+				result, err := processCommand(payload)
+				if err != nil {
+					log.Printf("[ERROR] Command processing failed from %s: %v", r.RemoteAddr, err)
+					payload = fmt.Appendf(nil, "error processing command: %v", err)
+				 } else {
+					payload = result
+				 }
+			}
+			
+			payload = fmt.Appendf(nil, "[Msg #%d] %s", atomic.LoadUint64(&messageCounter), payload)
 			if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
-				log.Printf("write error: %v", err)
+				log.Printf("[ERROR] Write failed to %s: %v", r.RemoteAddr, err)
 				break
 			}
 		}
@@ -135,5 +179,51 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	// Stop the ping goroutine
 	close(done)
 
-	log.Printf("connection closed from %s", r.RemoteAddr)
+	log.Printf("[DISCONNECTED] Connection closed from %s (total messages: %d)", r.RemoteAddr, atomic.LoadUint64(&messageCounter))
+}
+
+func reverseString(s string) string {
+	runes := []rune(s)
+	for i, j := 0, len(runes)-1; i < j; i, j = i+1, j-1 {
+		runes[i], runes[j] = runes[j], runes[i]
+	}
+	return string(runes)
+}
+
+func processCommand(payload []byte) ([]byte, error) {
+    var req CommandRequest
+    // Unmarshal JSON
+	if err := json.Unmarshal(payload, &req); err != nil {
+			return nil, fmt.Errorf("invalid JSON: %w", err)
+		}
+
+	// Create CommandResponse with result
+	var resp CommandResponse
+	resp.Command = req.Command
+
+    // Switch on req.Command for "add", "subtract", "multiply", "divide"
+	switch req.Command {
+	case "add":
+		resp.Result = req.A + req.B
+	case "subtract":
+		resp.Result = req.A - req.B
+	case "multiply":
+		resp.Result = req.A * req.B
+	case "divide":
+		if req.B == 0 {
+			resp.Error = "division by zero"
+		} else {
+			resp.Result = req.A / req.B
+		}
+	default:
+		resp.Error = "unknown command"
+	}
+
+	// Marshal back to JSON
+	jsonBytes, err := json.Marshal(resp)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal response: %w", err)
+	}
+	return jsonBytes, nil
+    // Return JSON bytes
 }
