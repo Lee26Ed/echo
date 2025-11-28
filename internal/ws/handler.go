@@ -13,14 +13,14 @@ import (
 )
 
 type CommandRequest struct {
-    Command string  `json:"command"`
-    A       float64 `json:"a"`
-    B       float64 `json:"b"`
+	Command string  `json:"command"`
+	A       float64 `json:"a"`
+	B       float64 `json:"b"`
 }
 type CommandResponse struct {
-    Result  float64 `json:"result"`
-    Command string  `json:"command"`
-    Error   string  `json:"error,omitempty"`
+	Result  float64 `json:"result"`
+	Command string  `json:"command"`
+	Error   string  `json:"error,omitempty"`
 }
 
 // Heartbeat and timeout settings
@@ -112,7 +112,6 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-
 	// ---------------------- Read loop ----------------------
 	for {
 		msgType, payload, err := conn.ReadMessage()
@@ -163,11 +162,11 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					log.Printf("[ERROR] Command processing failed from %s: %v", r.RemoteAddr, err)
 					payload = fmt.Appendf(nil, "error processing command: %v", err)
-				 } else {
+				} else {
 					payload = result
-				 }
+				}
 			}
-			
+
 			payload = fmt.Appendf(nil, "[Msg #%d] %s", atomic.LoadUint64(&messageCounter), payload)
 			if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
 				log.Printf("[ERROR] Write failed to %s: %v", r.RemoteAddr, err)
@@ -191,17 +190,17 @@ func reverseString(s string) string {
 }
 
 func processCommand(payload []byte) ([]byte, error) {
-    var req CommandRequest
-    // Unmarshal JSON
+	var req CommandRequest
+	// Unmarshal JSON
 	if err := json.Unmarshal(payload, &req); err != nil {
-			return nil, fmt.Errorf("invalid JSON: %w", err)
-		}
+		return nil, fmt.Errorf("invalid JSON: %w", err)
+	}
 
 	// Create CommandResponse with result
 	var resp CommandResponse
 	resp.Command = req.Command
 
-    // Switch on req.Command for "add", "subtract", "multiply", "divide"
+	// Switch on req.Command for "add", "subtract", "multiply", "divide"
 	switch req.Command {
 	case "add":
 		resp.Result = req.A + req.B
@@ -225,5 +224,5 @@ func processCommand(payload []byte) ([]byte, error) {
 		return nil, fmt.Errorf("failed to marshal response: %w", err)
 	}
 	return jsonBytes, nil
-    // Return JSON bytes
+	// Return JSON bytes
 }
